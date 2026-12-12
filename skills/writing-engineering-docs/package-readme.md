@@ -1,6 +1,6 @@
 # Package README 规范
 
-[`writing-docs`](SKILL.md) 的 Package README 分支参考，基于 **Standard-Readme** 与主流开源 TypeScript/npm 包实践（Zod、Hono、Execa、Commander）。编写或审计 `packages/*/README.md` 前阅读。
+[`writing-engineering-docs`](SKILL.md) 的 Package README 分支参考，基于 **Standard-Readme** 与主流开源 TypeScript/npm 包实践（Zod、Hono、Execa、Commander）。编写或审计 `packages/*/README.md` 前阅读。
 
 ## 遵循仓库既有模板
 

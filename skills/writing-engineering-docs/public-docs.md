@@ -1,6 +1,6 @@
 # 公开开发者文档规范
 
-[`writing-docs`](SKILL.md) 的公开文档分支参考，结合 **Diátaxis**、**Google Developer Documentation Style Guide** 与 **Stripe Docs** 原则。编写或审计面向外部用户的教程、使用指南、概念说明与 API 参考前阅读。
+[`writing-engineering-docs`](SKILL.md) 的公开文档分支参考，结合 **Diátaxis**、**Google Developer Documentation Style Guide** 与 **Stripe Docs** 原则。编写或审计面向外部用户的教程、使用指南、概念说明与 API 参考前阅读。
 
 ## 区分四类文档模式（Diátaxis）
 

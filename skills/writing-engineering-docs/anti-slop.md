@@ -1,6 +1,6 @@
 # 去 AI 腔技术编辑检查表
 
-[`writing-docs`](SKILL.md) 第 4 步使用的共享审校参考，提炼自 **Wikipedia: Signs of AI writing**、`blader/humanizer` 与 `humanizer-zh`。
+[`writing-engineering-docs`](SKILL.md) 第 4 步使用的共享审校参考，提炼自 **Wikipedia: Signs of AI writing**、`blader/humanizer` 与 `humanizer-zh`。
 
 ## 需要消除的 AI 写作模式
 

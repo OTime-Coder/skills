@@ -12,4 +12,4 @@ npx skills add OTime-Coder/skills
 
 | Skill | Description |
 | --- | --- |
-| [`writing-docs`](./skills/writing-docs/SKILL.md) | 编写、重写、重构或审计面向人类读者的工程文档（Package README、公开开发者文档、内部架构与设计文档），含去 AI 腔审校清单。 |
+| [`writing-engineering-docs`](./skills/writing-engineering-docs/SKILL.md) | 编写、重写、重构或审计面向人类读者的工程文档（Package README、公开开发者文档、内部架构与设计文档），含去 AI 腔审校清单。 |
