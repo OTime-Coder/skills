@@ -1,6 +1,6 @@
 ---
 name: writing-engineering-docs
-description: 编写、重写、重构或审计面向人类读者的工程文档，涵盖 package README、公开开发者文档（指南、教程、API 参考）以及内部架构与模块设计文档（docs/design/、系统 spec）。不用于面向 agent 的指令文件（skills、AGENTS.md、CLAUDE.md 请使用 writing-for-agents）。
+description: 面向人类读者的工程文档规范。新建、修改（含随代码变更同步更新）或审计以下文档前加载：README.md、docs/design/（架构/模块设计、系统 spec）、公开开发者文档（指南、教程、API 参考）。编辑 skills、AGENTS.md 或 CLAUDE.md 改用 writing-for-agents。
 ---
 
 # 编写工程文档
