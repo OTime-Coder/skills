@@ -33,6 +33,11 @@ class ReviewTest(unittest.TestCase):
             self.assertNotIn("--continue", cmd)
             self.assertNotIn("--resume", cmd)
 
+    def test_auto_is_opt_in(self):
+        args = ("agy", "model", URL, 12, self.path, self.path, False)
+        self.assertNotIn("--mode", review.command(*args))
+        self.assertEqual(review.command(*args, auto=True)[1:3], ["--mode", "auto"])
+
     def test_watchdog(self):
         now = time.monotonic()
         status = review.execute([sys.executable, "-c", "import time; time.sleep(20)"],
@@ -115,6 +120,7 @@ class ReviewTest(unittest.TestCase):
         self.agy()
         def failed_start(cmd, directory, deadline):
             if cmd[0] == "codex":
+                (directory / "stdout").touch()
                 (directory / "stderr").write_text("could not start")
                 return "exit 1"
             return self.output(cmd, directory, deadline)
@@ -136,6 +142,37 @@ class ReviewTest(unittest.TestCase):
             result, runs, deletions = self.run_fake("agy:Gemini", "codex:GPT", output=self.output)
             self.assertEqual((result["status"], runs, deletions), (expected, 1, 0))
             (self.path / "docs.partial.md").unlink()
+
+    def test_warning_before_init_keeps_id_and_prevents_fallback(self):
+        def noisy(cmd, directory, deadline):
+            frame = {"event": "init", "conversation_id": SID,
+                     "init": {"cwd": str(directory), "model": "Gemini"}}
+            (directory / "stdout").write_text("warning\n" + json.dumps(frame))
+            return "exit 2"
+        args = review.parse_args(["--local", "--docs", "agy:Gemini", "codex:GPT"])
+        with patch.object(review.shutil, "which", return_value=True), \
+             patch.object(review, "conversations", return_value=set()), \
+             patch.object(review, "execute", side_effect=noisy) as run:
+            result = review.review("docs", args, self.path, URL, HEAD, self.path)
+        self.assertEqual((result["id"], result["status"], run.call_count), (SID, "exit 2", 1))
+
+    def test_truncated_character_preserves_timeout(self):
+        self.agy()
+        stream = self.path / "stdout"
+        stream.write_bytes(stream.read_bytes().splitlines()[0] + b'\n{"text":"\xe5\x8d')
+        meta = {"status": "timeout"}
+        self.assertEqual(review.agy_result(self.path, meta), "")
+        self.assertEqual((meta["status"], meta["id"]), ("timeout", SID))
+
+    def test_status_includes_untracked(self):
+        with patch.object(review, "capture") as run:
+            review.workspace_status()
+            self.assertIn("--untracked-files=all", run.call_args.args)
+
+    def test_empty_success_is_not_a_report(self):
+        self.agy(response="")
+        result, runs, deletions = self.run_fake("agy:Gemini", output=self.output)
+        self.assertEqual((result["reason"], runs, deletions), ("empty response", 1, 0))
 
     def test_unexpected_delegation(self):
         self.agy({"event": "step_update", "step_update": {"tool_name": "invoke_subagent"}})

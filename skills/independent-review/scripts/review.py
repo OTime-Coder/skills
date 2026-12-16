@@ -25,6 +25,10 @@ def capture(*args, timeout=10):
                                    text=True, timeout=timeout)
 
 
+def workspace_status():
+    return capture("git", "status", "--porcelain", "--untracked-files=all")
+
+
 def routes(value):
     if not re.fullmatch(r"(codex|agy):[a-zA-Z0-9][a-zA-Z0-9._/-]*", value):
         raise argparse.ArgumentTypeError("expected codex:MODEL or agy:MODEL")
@@ -44,6 +48,8 @@ def parse_args(argv):
     parser.add_argument("--out", type=Path, help="parent for a new private result directory")
     parser.add_argument("--codex-network", action="store_true",
                         help="select workspace-write with network for Codex if authorized")
+    parser.add_argument("--agy-auto", action="store_true",
+                        help="select Antigravity auto mode for this invocation if authorized")
     args = parser.parse_args(argv)
     if not (args.code or args.docs):
         parser.error("select --code, --docs or both")
@@ -66,7 +72,8 @@ def target(args):
         return args.pr, pr["baseRefOid"], pr["headRefOid"]
     head = capture("git", "rev-parse", "--verify", "HEAD").strip()
     if args.local:
-        return "Review staged, unstaged and untracked changes against HEAD.", head, head
+        scope = "Review staged, unstaged and untracked changes against HEAD (git status --untracked-files=all)."
+        return scope, head, head
     ref = capture("git", "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}")
     base = capture("git", "merge-base", ref.strip(), head).strip()
     if base == head:
@@ -97,14 +104,15 @@ If blocked, start the report with INCOMPLETE. State what you could not verify.
 """
 
 
-def command(tool, model, prompt, timeout, repo, directory, network):
+def command(tool, model, prompt, timeout, repo, directory, network, auto=False):
     if tool == "codex":
         flags = ["-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
         return ["codex", "exec", "--ephemeral", "--disable", "multi_agent",
                 "--disable", "multi_agent_v2", "--skip-git-repo-check", "--color", "never",
                 "--add-dir", str(repo), "--model", model, *(flags if network else []),
                 "-o", str(directory / "final"), prompt]
-    return ["agy", "--add-dir", str(repo), "--model", model, "--print-timeout", f"{timeout}s",
+    flags = ["--mode", "auto"] if auto else []
+    return ["agy", *flags, "--add-dir", str(repo), "--model", model, "--print-timeout", f"{timeout}s",
             "--output-format", "stream-json", "-p", prompt]
 
 
@@ -144,12 +152,17 @@ def codex_result(directory, meta):
 
 def agy_result(directory, meta):
     result = {}
-    with (directory / "stdout").open() as stream:
+    # Decode one frame at a time. A truncated final code point must not hide the session ID.
+    with (directory / "stdout").open("rb") as stream:
         for line in stream:
             try:
                 frame = json.loads(line)
-            except json.JSONDecodeError:
-                break  # A killed stream can end in a partial frame.
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                meta["stream_warning"] = True
+                continue
+            if not isinstance(frame, dict):
+                meta["stream_warning"] = True
+                continue
             event = frame.get("event")
             if event == "init":
                 if "id" in meta or Path(frame["init"]["cwd"]).resolve() != directory.resolve():
@@ -160,13 +173,19 @@ def agy_result(directory, meta):
                     meta["delegated"] = True
             elif event == "result":
                 result = frame["result"]
-    if result.get("finished_reason") == "print_timeout":
+    if result.get("finished_reason") == "print_timeout" and meta["status"] != "cancelled":
         meta["status"] = "timeout"
     if result and (not meta.get("id") or result.get("conversation_id") != meta["id"]):
         raise ValueError("mismatched agy result")
-    if result.get("status") != "SUCCESS" and meta["status"] == "ok":
-        meta["status"] = "incomplete"
-    return (result.get("response") or "").strip()
+    report = (result.get("response") or "").strip()
+    if meta["status"] == "ok":
+        if result.get("status") != "SUCCESS" or not report:
+            meta["status"] = "incomplete"
+            meta["reason"] = ("empty response" if result.get("status") == "SUCCESS"
+                              else "missing or unsuccessful result")
+        elif meta.get("stream_warning"):
+            meta["status"] = "invalid CLI response"
+    return report
 
 
 def conversations(timeout=10):
@@ -219,7 +238,7 @@ def review(kind, args, repo, prompt, head, output):
         with tempfile.TemporaryDirectory(prefix="reviewer-") as work:
             directory = Path(work)
             (directory / "AGENTS.md").write_text(workflow(kind, repo))
-            cmd = command(tool, model, prompt, timeout, repo, directory, args.codex_network)
+            cmd = command(tool, model, prompt, timeout, repo, directory, args.codex_network, args.agy_auto)
             if STOP.is_set() or time.monotonic() >= start + timeout:
                 meta["status"] = "cancelled" if STOP.is_set() else "timeout"
                 break
@@ -232,9 +251,11 @@ def review(kind, args, repo, prompt, head, output):
             try:
                 report = parse(directory, meta)
             except (ValueError, TypeError, KeyError, AttributeError):
-                meta["status"] = "invalid CLI response"
+                if meta["status"] not in ("cancelled", "timeout"):
+                    meta["status"] = "invalid CLI response"
                 break
-            if meta["status"].startswith("exit ") and not report and "id" not in meta:
+            if (meta["status"].startswith("exit ") and not report and "id" not in meta
+                    and not (directory / "stdout").stat().st_size):
                 meta["skipped"].append(f"{tool}: startup failed ({meta['status']})")
                 meta = {"kind": kind, "status": "unavailable", "skipped": meta["skipped"]}
                 continue
@@ -270,7 +291,7 @@ def main():
     if args.out and (args.out == repo or repo in args.out.parents):
         raise ValueError("choose a report directory outside the repository")
     prompt, base, head = target(args)
-    status = capture("git", "status", "--porcelain")
+    status = workspace_status()
     if args.local and not status:
         raise ValueError("no uncommitted changes")
     output = Path(tempfile.mkdtemp(prefix="independent-review-", dir=args.out)).resolve()
@@ -287,7 +308,7 @@ def main():
             summary["reviews"].append(result)
             print(json.dumps(result, ensure_ascii=False), flush=True)
     try:
-        summary["unchanged"] = (status == capture("git", "status", "--porcelain")
+        summary["unchanged"] = (status == workspace_status()
                                 and target(args) == (prompt, base, head))
     except (OSError, ValueError, subprocess.SubprocessError):
         summary["unchanged"] = False
