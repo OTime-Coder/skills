@@ -116,10 +116,18 @@ def command(tool, model, prompt, timeout, repo, directory, network, auto=False):
             "--output-format", "stream-json", "-p", prompt]
 
 
+class LaunchFailed(Exception):
+    """Only raised if the OS never started the requested CLI."""
+
+
 def execute(cmd, directory, deadline):
     with (directory / "stdout").open("wb") as out, (directory / "stderr").open("wb") as err:
-        with subprocess.Popen(cmd, cwd=directory, start_new_session=True,
-                              stdin=subprocess.DEVNULL, stdout=out, stderr=err) as proc:
+        try:
+            proc = subprocess.Popen(cmd, cwd=directory, start_new_session=True,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        except OSError as exc:
+            raise LaunchFailed(exc.strerror) from exc
+        with proc:
             while proc.poll() is None:
                 remaining = deadline - time.monotonic()
                 if STOP.is_set() or remaining <= 0:
@@ -244,8 +252,9 @@ def review(kind, args, repo, prompt, head, output):
                 break
             try:
                 meta["status"] = execute(cmd, directory, start + timeout)
-            except (FileNotFoundError, PermissionError) as exc:
-                meta["skipped"].append(f"{tool}: {exc.strerror}")
+            except LaunchFailed as exc:
+                meta["skipped"].append(f"{tool}: {exc}")
+                meta = {"kind": kind, "status": "unavailable", "skipped": meta["skipped"]}
                 continue
             parse = codex_result if tool == "codex" else agy_result
             try:
@@ -254,11 +263,6 @@ def review(kind, args, repo, prompt, head, output):
                 if meta["status"] not in ("cancelled", "timeout"):
                     meta["status"] = "invalid CLI response"
                 break
-            if (meta["status"].startswith("exit ") and not report and "id" not in meta
-                    and not (directory / "stdout").stat().st_size):
-                meta["skipped"].append(f"{tool}: startup failed ({meta['status']})")
-                meta = {"kind": kind, "status": "unavailable", "skipped": meta["skipped"]}
-                continue
         if meta["status"] == "ok":
             if not re.fullmatch(UUID, meta.get("id") or ""):
                 meta["status"] = "session unverified"

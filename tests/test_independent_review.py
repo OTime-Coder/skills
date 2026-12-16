@@ -1,5 +1,6 @@
 """Offline lifecycle tests. No provider, network, or user conversation access."""
 
+import errno
 import json
 from pathlib import Path
 import sys
@@ -116,23 +117,35 @@ class ReviewTest(unittest.TestCase):
         result, runs, deletions = self.run_fake("codex:GPT", "agy:Gemini", available=False)
         self.assertEqual((result["status"], runs, deletions), ("unavailable", 0, 0))
 
-    def test_failure_before_session_uses_backup(self):
+    def test_launch_error_uses_backup(self):
         self.agy()
-        def failed_start(cmd, directory, deadline):
-            if cmd[0] == "codex":
-                (directory / "stdout").touch()
-                (directory / "stderr").write_text("could not start")
-                return "exit 1"
-            return self.output(cmd, directory, deadline)
 
+        args = review.parse_args(["--pr", URL, "--code", "codex:GPT", "agy:Gemini"])
         with patch.object(review.shutil, "which", return_value=True), \
              patch.object(review, "conversations", return_value=set()), \
-             patch.object(review, "execute", side_effect=failed_start) as run, \
+             patch.object(review.subprocess, "Popen", side_effect=OSError(errno.ENOEXEC, "bad format")), \
              patch.object(review, "cleanup", return_value="deleted"):
-            args = review.parse_args(["--pr", URL, "--code", "codex:GPT", "agy:Gemini"])
-            result = review.review("code", args, self.path, URL, HEAD, self.path)
+            original = review.execute
+            def execute(cmd, directory, deadline):
+                if cmd[0] == "codex":
+                    return original(cmd, directory, deadline)
+                return self.output(cmd, directory, deadline)
+            with patch.object(review, "execute", side_effect=execute) as run:
+                result = review.review("code", args, self.path, URL, HEAD, self.path)
         self.assertEqual((result["tool"], result["status"], run.call_count), ("agy", "ok", 2))
-        self.assertIn("startup failed", result["skipped"][0])
+        self.assertIn("bad format", result["skipped"][0])
+
+    def test_killed_before_banner_does_not_retry(self):
+        def killed(cmd, directory, deadline):
+            (directory / "stderr").touch()
+            (directory / "stdout").touch()
+            return "exit -9"
+
+        args = review.parse_args(["--local", "--code", "codex:GPT", "agy:Gemini"])
+        with patch.object(review.shutil, "which", return_value=True), \
+             patch.object(review, "execute", side_effect=killed) as run:
+            result = review.review("code", args, self.path, URL, HEAD, self.path)
+        self.assertEqual((result["status"], run.call_count), ("exit -9", 1))
 
     def test_partial_output_never_deleted_or_retried(self):
         cases = [({"model": "other"}, "model unverified"), ({"response": "wrong"}, "incomplete"),
